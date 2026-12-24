@@ -163,3 +163,20 @@ def test_every_gcode_field_in_a_real_conversion_matches_its_preset():
     for key in (k for k in config if k.endswith("_gcode")):
         expected = filament.get(key) if key.startswith("filament_") else machine.get(key)
         assert first(config[key]) == first(expected), key
+
+
+def test_mixed_materials_never_leave_a_blank_slot():
+    """Snapmaker's PLA preset defines filament_shrinkage_compensation_z and its
+    ABS preset does not. The ABS slot was written as "", and Snapmaker Orca
+    opened the file with "Invalid values found in the 3mf"."""
+    snapmaker = PresetLibrary(_vendor_dir("u1"))
+    result = fill_missing_filament_defaults(
+        {}, ["Snapmaker ABS @U1", "Snapmaker PLA Basic @U1"], snapmaker, filament_count=2
+    )
+
+    assert result.filled
+    # Only the PLA preset defines these, so neither slot may be written.
+    for key in ("filament_shrinkage_compensation_z", "filament_retract_lift_enforce", "filament_stamping_distance"):
+        assert key not in result.config, key
+    # What both presets define is still filled, one real value per slot.
+    assert len(result.config["filament_density"]) == 2 and "" not in result.config["filament_density"]
