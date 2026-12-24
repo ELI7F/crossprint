@@ -27,17 +27,16 @@ OUT = Path(__file__).resolve().parent.parent / "web" / "static" / "og.png"
 # every one of them accepts without re-encoding.
 W, H = 1200, 630
 
-# The site's own light palette, so the card and the page it links to look like
-# the same product. Deliberately not theme-aware: a preview card is rendered by
-# the platform, not the reader's browser, and has no dark mode to respond to.
-BG = "#faf9f7"
-BG_ACCENT = "#f2efea"
-TEXT = "#191817"
-MUTED = "#6d6862"
-BORDER = "#e2ddd6"
-ACCENT = "#b4502c"
-U1 = "#2f7d6d"
-BAMBU = "#1f6f4a"
+# The site's own palette -- graphite, one blue accent, the build-plate grid --
+# so the card and the page it links to look like the same product. Kept in step
+# with the :root block in web/templates/base.html by hand.
+BG = "#121418"
+BG_ACCENT = "#1a1d23"
+GRID = "#1b1f27"
+TEXT = "#e8ebf0"
+MUTED = "#a7afbc"
+BORDER = "#2b303a"
+ACCENT = "#6cb6ff"
 
 FONTS = Path("C:/Windows/Fonts")
 
@@ -56,6 +55,12 @@ def _rounded(draw: ImageDraw.ImageDraw, box, radius, **kw) -> None:
 def build() -> Image.Image:
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
+
+    # The build-plate grid the site puts behind anything a project sits on.
+    for x in range(0, W, 42):
+        d.line([(x, 0), (x, H)], fill=GRID, width=1)
+    for y in range(0, H, 42):
+        d.line([(0, y), (W, y)], fill=GRID, width=1)
 
     bold = _font("segoeuib.ttf", 92)
     regular = _font("segoeui.ttf", 38)
@@ -91,7 +96,7 @@ def build() -> Image.Image:
     _rounded(d, (left, y, left + badge_w, y + badge_h), badge_h // 2, fill=BG_ACCENT, outline=BORDER, width=2)
 
     tx = left + pad_x
-    d.text((tx, y + pad_y), "Snapmaker U1", font=small, fill=U1)
+    d.text((tx, y + pad_y), "Snapmaker U1", font=small, fill=TEXT)
     tx += w_u1 + gap
     mid = y + badge_h / 2
     d.line([(tx, mid - 9), (tx + arrow_w, mid - 9)], fill=MUTED, width=5)
@@ -99,7 +104,7 @@ def build() -> Image.Image:
     d.line([(tx, mid + 9), (tx + arrow_w, mid + 9)], fill=MUTED, width=5)
     d.line([(tx, mid + 9), (tx + 16, mid + 22)], fill=MUTED, width=5)
     tx += arrow_w + gap
-    d.text((tx, y + pad_y), "Bambu Lab", font=small, fill=BAMBU)
+    d.text((tx, y + pad_y), "Bambu Lab", font=small, fill=TEXT)
 
     d.text((left, H - 88), "Free and open source  ·  crossprint.onrender.com", font=tiny, fill=MUTED)
 
