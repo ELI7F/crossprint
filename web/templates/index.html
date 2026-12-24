@@ -1,33 +1,68 @@
 {% extends "base.html" %}
 
 {% block content %}
-  <header>
-    <h1 class="wordmark">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-        <path d="M3 7h12l-3-3M21 17H9l3 3" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      Crossprint
-    </h1>
-    <p class="tagline">Move a sliced 3MF project onto a different printer.</p>
-    <div class="route-badge">
-      <span class="u1">Snapmaker&nbsp;U1</span>
-      <span class="swap" aria-label="in both directions">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M4 9h16l-4-4M20 15H4l4 4" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </span>
-      <span class="bambu">Bambu&nbsp;Lab</span>
-    </div>
-  </header>
+  <ol class="steps" id="steps" aria-label="Progress">
+    <li class="cur" aria-current="step"><span class="num" aria-hidden="true"></span>Drop project</li>
+    <li><span class="num" aria-hidden="true"></span>Choose target</li>
+    <li><span class="num" aria-hidden="true"></span>Review and download</li>
+  </ol>
 
-  <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choose a 3MF file">
-    <input type="file" id="fileInput" accept=".3mf" hidden>
-    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-      <path d="M12 16V4M12 4 8 8M12 4l4 4" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-    <p>Drop a <strong>.3mf</strong> project here, or click to choose one</p>
-    <p class="hint">Geometry, colours, painting and print settings come across</p>
+  {# Step 1 is real markup that is only ever hidden, never rebuilt, so the
+     dropzone keeps its listeners across a round trip. Steps 2 and 3 are
+     rendered into #statusArea by the script below. #}
+  <div id="screen1" class="layout">
+    <section class="flow">
+      <header class="intro">
+        <h1>Move a sliced 3MF project onto a different printer.</h1>
+        <p class="lede">Snapmaker U1 and Bambu Lab, in both directions. The source printer is read from
+           the file — there is nothing to pick.</p>
+      </header>
+
+      <div id="errorArea" aria-live="polite"></div>
+
+      <div id="dropzone" class="dropzone plate" tabindex="0" role="button" aria-label="Choose a 3MF file">
+        <input type="file" id="fileInput" accept=".3mf" hidden>
+        <span class="icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M12 16V4M12 4 8 8M12 4l4 4" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <p>Drop a <strong>.3mf</strong> project here, or click to choose one</p>
+        <p class="hint">Saved by Bambu Studio or Snapmaker Orca · upload limit {{ upload_limit_mb }} MB</p>
+      </div>
+
+      <div>
+        <div class="label">Carried over</div>
+        <div class="carried">
+          <div><strong>Geometry</strong><span>All model geometry, untouched, re-placed onto the target's bed.</span></div>
+          <div><strong>Colours</strong><span>Filament colours, types and slot order.</span></div>
+          <div><strong>Painting</strong><span>Per-triangle colour, support and seam painting.</span></div>
+          <div><strong>Print settings</strong><span>Layer height, walls, infill and speeds, marked as deviations.</span></div>
+        </div>
+        <p class="note">Not carried over: cached toolpaths and G-code — by design. Open the converted file
+           and press Slice. <a href="/help">How it works</a></p>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <h2>Supported printers</h2>
+      <div class="label-row"><span class="label">Checked on real files</span><span class="tag tag-verified">verified</span></div>
+      <ul class="printers">
+        {% for m in models if m.verified %}
+        <li><span>{{ m.label }}</span><code>{{ m.slug }}</code></li>
+        {% endfor %}
+      </ul>
+      <div class="label-row"><span class="label">No real sample yet</span><span class="tag tag-besteffort">best-effort</span></div>
+      <ul class="chips">
+        {% for m in models if not m.verified %}
+        <li>{{ m.label }}</li>
+        {% endfor %}
+      </ul>
+      <p class="note">Verified means the output was checked field-by-field against a real project file saved
+         by that printer's own slicer. Best-effort conversions work — they are just worth opening and
+         eyeballing before you commit filament to them.</p>
+    </aside>
   </div>
 
   <div id="statusArea"></div>
@@ -48,6 +83,11 @@ const UPLOAD_LIMIT_MB = {{ upload_limit_mb }};
 const dropzone = document.getElementById('dropzone');
 const fileInput = document.getElementById('fileInput');
 const statusArea = document.getElementById('statusArea');
+const screen1 = document.getElementById('screen1');
+const errorArea = document.getElementById('errorArea');
+const stepItems = [...document.querySelectorAll('#steps li')];
+const TAG_VERIFIED = '<span class="tag tag-verified">verified</span>';
+const TAG_BEST = '<span class="tag tag-besteffort">best-effort</span>';
 let selectedFile = null;
 // The converted project, held here between conversion and download. Keeping it
 // client-side is what lets the change report be shown *before* the file is
@@ -79,11 +119,25 @@ fileInput.addEventListener('change', () => {
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/* Which of the three screens is up. The step list is the only navigation the
+   page has, so it is kept honest here and nowhere else. */
+function setStep(n) {
+  stepItems.forEach((li, i) => {
+    li.className = i + 1 < n ? 'done' : i + 1 === n ? 'cur' : '';
+    if (i + 1 === n) li.setAttribute('aria-current', 'step');
+    else li.removeAttribute('aria-current');
+  });
+  screen1.hidden = n !== 1;
+  if (n !== 1) errorArea.innerHTML = '';
+  window.scrollTo(0, 0);
+}
+
+// Every error lands back on step 1, right above the dropzone: after a failure
+// the only useful next move is another file.
 function showError(message) {
-  statusArea.innerHTML =
-    `<div class="banner banner-err">${esc(message)}</div>
-     <button class="btn-secondary" id="retryBtn" type="button">Try another file</button>`;
-  document.getElementById('retryBtn').addEventListener('click', reset);
+  statusArea.innerHTML = '';
+  setStep(1);
+  errorArea.innerHTML = `<div class="banner banner-err" role="alert">${esc(message)}</div>`;
 }
 
 function reset() {
@@ -91,6 +145,8 @@ function reset() {
   selectedFile = null;
   converted = null;
   statusArea.innerHTML = '';
+  errorArea.innerHTML = '';
+  setStep(1);
 }
 
 async function handleFile(file) {
@@ -102,8 +158,9 @@ async function handleFile(file) {
     showError(`File is larger than the ${UPLOAD_LIMIT_MB} MB upload limit.`);
     return;
   }
+  setStep(2);
   statusArea.innerHTML =
-    `<div class="card"><span class="filename">${esc(file.name)}</span>
+    `<div class="panel"><span class="filename">${esc(file.name)}</span>
      <div class="meta">Reading project<span class="spinner"></span></div></div>`;
 
   const fd = new FormData();
@@ -124,56 +181,105 @@ async function handleFile(file) {
 function showReady(file, info) {
   const targets = [...info.availableTargets].sort((a, b) =>
     a.verified !== b.verified ? (a.verified ? -1 : 1) : a.label.localeCompare(b.label));
-  const options = targets.map((t) =>
-    `<option value="${t.slug}">${esc(t.label)}${t.verified ? '' : ' — best-effort'}</option>`).join('');
+  const verified = targets.filter((t) => t.verified);
+  const best = targets.filter((t) => !t.verified);
+  const radio = (t) =>
+    `<label class="target"><input type="radio" name="target" value="${esc(t.slug)}"${t === targets[0] ? ' checked' : ''}><span>${esc(t.label)}</span></label>`;
+  const group = (list, cls, label, tag) => (list.length
+    ? `<div class="label-row"><span class="label">${label}</span>${tag}</div>
+       <div class="${cls}">${list.map(radio).join('')}</div>` : '');
 
   statusArea.innerHTML = `
-    <div class="card">
-      <span class="filename">${esc(file.name)}</span>
-      <div class="route">
-        <span>${esc(info.vendorLabel)}</span>
-        <span class="arrow" aria-hidden="true">→</span>
-        <span id="targetName">${esc(targets[0].label)}</span>
-      </div>
-      <div class="meta">${info.filamentCount} filament${info.filamentCount === 1 ? '' : 's'} detected</div>
-      <label class="field" for="targetSelect">Convert to
-        <select id="targetSelect">${options}</select>
-      </label>
-      <button class="btn-primary" id="convertBtn" type="button">Convert</button>
-    </div>
-    <button class="btn-secondary" id="retryBtn" type="button">Try another file</button>`;
+    <div class="layout">
+      <section class="flow">
+        <header class="intro">
+          <h1 class="h-step">Choose a target printer</h1>
+          <p class="filename">${esc(file.name)}</p>
+        </header>
+        <div class="route">
+          <div class="tile plate">
+            <div class="label">Source · read from the file</div>
+            <div class="tile-name">${esc(info.vendorLabel)}</div>
+            <div class="meta">${info.filamentCount} filament${info.filamentCount === 1 ? '' : 's'} detected</div>
+          </div>
+          <div class="route-arrow" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M14 6l6 6-6 6"/></svg>
+          </div>
+          <div class="tile plate tile-target">
+            <div class="label">Target</div>
+            <div class="tile-name" id="targetName"></div>
+            <div class="tile-tag" id="targetTag"></div>
+          </div>
+        </div>
+        <fieldset class="targets" id="targets">
+          <legend class="visually-hidden">Convert to</legend>
+          ${group(verified, 'target-grid', 'Convert to', TAG_VERIFIED)}
+          ${group(best, 'target-chips', verified.length ? 'Or' : 'Convert to', TAG_BEST)}
+        </fieldset>
+        <div class="actions">
+          <button class="btn-primary grow" id="convertBtn" type="button"></button>
+          <button class="btn-secondary" id="retryBtn" type="button">Try another file</button>
+        </div>
+      </section>
+      <aside class="side">
+        <div class="panel">
+          <h2>What happens next</h2>
+          <ol class="next">
+            <li>Read the change list. Every rewrite, drop and substitution is shown before you
+                download, grouped by what it touched.</li>
+            <li>Download, then open in the target's slicer with <strong>File → Open Project</strong>.</li>
+            <li>Re-slice. Cached toolpaths are discarded by design — the target's slicer produces its
+                own G-code from your settings.</li>
+          </ol>
+        </div>
+        <div class="banner banner-warn" id="bestNote" hidden><strong>Best-effort target.</strong> The same
+          mechanism, applied to a model in the same hardware class, with no real sample to check
+          against. Worth opening and eyeballing before you commit filament.</div>
+      </aside>
+    </div>`;
 
-  const select = document.getElementById('targetSelect');
-  const targetName = document.getElementById('targetName');
-  select.addEventListener('change', () => {
-    targetName.textContent = select.options[select.selectedIndex].text.replace(' — best-effort', '');
-  });
-  document.getElementById('convertBtn').addEventListener('click', () => doConvert(select.value));
+  const fieldset = document.getElementById('targets');
+  const convertBtn = document.getElementById('convertBtn');
+  const chosen = () => targets.find((t) => t.slug === fieldset.querySelector('input:checked').value);
+  // One place decides what the choice means on screen: the target tile, its
+  // verification tag, the best-effort note and the button all follow it.
+  const sync = () => {
+    const t = chosen();
+    document.getElementById('targetName').textContent = t.label;
+    document.getElementById('targetTag').innerHTML = t.verified ? TAG_VERIFIED : TAG_BEST;
+    document.getElementById('bestNote').hidden = t.verified;
+    convertBtn.textContent = `Convert to ${t.label}`;
+  };
+  fieldset.addEventListener('change', sync);
+  sync();
+  convertBtn.addEventListener('click', () => doConvert(chosen(), info.vendorLabel));
   document.getElementById('retryBtn').addEventListener('click', reset);
 }
 
-async function doConvert(target) {
+async function doConvert(target, sourceLabel) {
   // Pinned for the whole conversion: the result is named after the project
   // that was sent, whatever happens on screen meanwhile.
   const file = selectedFile;
   const btn = document.getElementById('convertBtn');
+  const fieldset = document.getElementById('targets');
   if (btn) { btn.disabled = true; btn.innerHTML = 'Converting<span class="spinner"></span>'; }
+  if (fieldset) fieldset.disabled = true;
   setBusy(true);
   const slow = setTimeout(() => {
     if (btn) btn.innerHTML = 'Still converting — a large project, or a queue, can take a few minutes<span class="spinner"></span>';
   }, 20000);
   try {
-    await convertFile(file, target);
+    await convertFile(file, target, sourceLabel);
   } finally {
     clearTimeout(slow);
     setBusy(false);
   }
 }
 
-async function convertFile(file, target) {
+async function convertFile(file, target, sourceLabel) {
   const fd = new FormData();
   fd.append('file', file);
-  fd.append('to', target);
+  fd.append('to', target.slug);
 
   let res;
   try {
@@ -197,9 +303,9 @@ async function convertFile(file, target) {
 
   converted = {
     blob: await res.blob(),
-    name: `${file.name.replace(/\.3mf$/i, '')}.${target}.3mf`,
+    name: `${file.name.replace(/\.3mf$/i, '')}.${target.slug}.3mf`,
   };
-  showDone(converted.name, result);
+  showDone(converted.name, result, `${sourceLabel} → ${target.label}`);
 }
 
 /* Setting names repeat heavily across a report, so gzip takes the full,
@@ -238,8 +344,11 @@ function renderReport(changes) {
     else groups.push({ category: change.category, changes: [change] });
   }
 
+  const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const toCheck = changes.filter((c) => c.needsCheck).length;
+
   const body = groups.map((group) => {
-    const attention = group.changes.some((c) => c.needsCheck);
+    const checks = group.changes.filter((c) => c.needsCheck).length;
     const label = CATEGORY_LABELS[group.category] || group.category;
     const entries = group.changes.map((c) => {
       // Report data is ASCII so the CLI can print it on any console; the
@@ -253,34 +362,55 @@ function renderReport(changes) {
         ${items || omitted ? `<ul class="items">${items}${omitted}</ul>` : ''}
       </div>`;
     }).join('');
-    return `<details class="report-group"${attention ? ' open' : ''}>
+    return `<details class="report-group"${checks ? ' open' : ''}>
       <summary><span class="cat">${esc(label)}</span>
+        ${checks ? `<span class="tag tag-besteffort">${checks} to check</span>` : ''}
         <span class="count">${group.changes.length}</span></summary>
       <div class="report-body">${entries}</div>
     </details>`;
   }).join('');
 
-  return `<div class="report"><h2>What changed</h2>${body}</div>`;
+  return `<div class="report-head"><h2>What changed</h2>
+      <span class="report-sum">${count(changes.length, 'change')} · ${count(groups.length, 'group')} · ${toCheck} to check</span></div>
+    <div class="report">${body}</div>`;
 }
 
-function showDone(name, result) {
+function showDone(name, result, route) {
   const warnings = (result && result.warnings) || [];
   const changes = (result && result.changes) || [];
+  const filaments = result && result.filamentCount;
+  const report = renderReport(changes);
   const warned = warnings.length
-    ? `<div class="banner banner-warn"><strong>Worth checking:</strong>
-       <ul>${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '';
+    ? `<aside class="warn-panel">
+         <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4 2.5 20h19L12 4zM12 10v4M12 17v.5"/></svg>Worth checking</h2>
+         <ul>${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>
+       </aside>` : '';
 
+  setStep(3);
   statusArea.innerHTML = `
-    <div class="card">
-      <div class="banner banner-ok" style="margin-top:0">Converted. Review the changes below, then
-        download and <strong>re-slice</strong> in the target's slicer. Open it with
-        <strong>File → Open Project</strong>, not File → Import — importing takes the geometry only
-        and leaves every setting at whatever profile is already loaded.</div>
-      <button class="btn-primary" id="downloadBtn" type="button">Download ${esc(name)}</button>
+    <div class="result plate">
+      <div class="result-main">
+        <span class="tag tag-verified">Converted</span>
+        <h1>${esc(route)}</h1>
+        <p class="filename">${esc(name)}${filaments ? ` · ${filaments} filament${filaments === 1 ? '' : 's'}` : ''}</p>
+      </div>
+      <div class="actions">
+        <button class="btn-primary" id="downloadBtn" type="button" aria-label="Download ${esc(name)}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M12 16l-4-4M12 16l4-4M4 20h16"/></svg>
+          Download converted project</button>
+        <button class="btn-secondary" id="retryBtn" type="button">Convert another file</button>
+      </div>
     </div>
-    ${warned}
-    ${renderReport(changes)}
-    <button class="btn-secondary" id="retryBtn" type="button">Convert another file</button>`;
+    <ol class="todo">
+      <li><span class="num">1</span><div><strong>Review the changes</strong>
+        <span class="d">Everything rewritten, dropped or substituted is listed below.</span></div></li>
+      <li><span class="num">2</span><div><strong>Open as a project</strong>
+        <span class="d">Use <strong>File → Open Project</strong>, not File → Import — importing takes the
+        geometry only and leaves every setting at whatever profile is already loaded.</span></div></li>
+      <li><span class="num">3</span><div><strong>Re-slice</strong>
+        <span class="d">Press Slice in the target's slicer. It produces its own G-code from your settings.</span></div></li>
+    </ol>
+    ${report || warned ? `<div class="layout">${report ? `<section>${report}</section>` : ''}${warned}</div>` : ''}`;
 
   document.getElementById('downloadBtn').addEventListener('click', download);
   document.getElementById('retryBtn').addEventListener('click', reset);

@@ -345,6 +345,12 @@ def _page_context(page: str) -> dict:
         # The page renders the change report client-side, so it needs the same
         # category labels the CLI prints -- one source, two renderings.
         "categories": CATEGORY_LABELS,
+        # Both pages list the supported printers -- the converter beside its
+        # dropzone, the help page as a table -- verified ones first.
+        "models": [
+            {"slug": slug, "label": label, "verified": slug in _WELL_VERIFIED_MODELS}
+            for slug, label in sorted(MODEL_REGISTRY.items(), key=lambda kv: (kv[0] not in _WELL_VERIFIED_MODELS, kv[1]))
+        ],
     }
 
 
@@ -362,14 +368,7 @@ def help_page():
     must be re-sliced, and what to do when the slicer complains. A tool that
     rewrites someone's print recipe owes them a readable account of it.
     """
-    return render_template(
-        "help.html",
-        models=[
-            {"slug": slug, "label": label, "verified": slug in _WELL_VERIFIED_MODELS}
-            for slug, label in sorted(MODEL_REGISTRY.items(), key=lambda kv: (kv[0] not in _WELL_VERIFIED_MODELS, kv[1]))
-        ],
-        **_page_context("help"),
-    )
+    return render_template("help.html", **_page_context("help"))
 
 
 @app.post("/api/inspect")
