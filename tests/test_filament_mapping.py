@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from convert.filament_mapping import map_filaments_to_target
-from convert.pipeline import MODEL_REGISTRY, _vendor_dir, convert
+from convert.pipeline import MODEL_REGISTRY, _model_tag, _vendor_dir, convert
 from core.archive import ThreeMFArchive
 from core.preset_resolver import PresetLibrary, flatten
 
@@ -164,3 +164,19 @@ def test_nozzle_rank_orders_unqualified_then_matching_then_other():
     assert _nozzle_rank("Snapmaker PLA Basic @U1", "0.4") == 0
     assert _nozzle_rank("Snapmaker PLA-CF @U1 0.4 nozzle", "0.4") == 1
     assert _nozzle_rank("Generic PLA-CF @U1 0.6 nozzle", "0.4") == 2
+
+
+@pytest.mark.parametrize("target", sorted(set(MODEL_REGISTRY) - {"u1"}))
+def test_every_bambu_target_gets_a_preset_published_for_it(target):
+    """Bambu abbreviates some models inside preset names (X1C, A1M, H2DP). A
+    tag built from the model's full label matched nothing for those three, and
+    an X1 Carbon project silently inherited "Bambu PLA Basic @BBL A1"."""
+    tag = _model_tag(target)
+    chosen = map_filaments_to_target(["PLA"], BAMBU, tag, None).filament_settings_id[0]
+    assert tag in chosen, (target, chosen)
+
+
+def test_the_abbreviated_models_get_their_own_presets():
+    for target, expected in (("x1c", "Bambu PLA Basic @BBL X1C"), ("a1-mini", "Bambu PLA Basic @BBL A1M"), ("h2d-pro", "Bambu PLA Basic @BBL H2DP")):
+        chosen = map_filaments_to_target(["PLA"], BAMBU, _model_tag(target), None).filament_settings_id[0]
+        assert chosen == expected, target

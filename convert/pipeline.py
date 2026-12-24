@@ -86,12 +86,20 @@ def _machine_preset_name(slug: str) -> str:
     return f"{model} (0.4 nozzle)" if slug == "u1" else f"{model} 0.4 nozzle"
 
 
+# Bambu abbreviates three models inside preset names, so the tag cannot be
+# derived from the model's label for them. Deriving it anyway produced
+# "@BBL X1 Carbon", which no preset carries: nothing matched, the tie fell
+# through to the shortest name, and an X1 Carbon project was handed
+# "Bambu PLA Basic @BBL A1" -- along with every value filled in from it.
+_MODEL_TAGS = {"x1c": "@BBL X1C", "a1-mini": "@BBL A1M", "h2d-pro": "@BBL H2DP"}
+
+
 def _model_tag(slug: str) -> str:
     """The marker a vendor puts in filament preset names to tie them to a
     printer -- "Bambu PLA Basic @BBL H2C", "Snapmaker PLA Matte @U1"."""
     if slug == "u1":
         return "@U1"
-    return f"@BBL {MODEL_REGISTRY[slug].removeprefix('Bambu Lab ')}"
+    return _MODEL_TAGS.get(slug) or f"@BBL {MODEL_REGISTRY[slug].removeprefix('Bambu Lab ')}"
 
 
 # Whole Metadata/ files dropped rather than carried over -- see
@@ -113,7 +121,11 @@ def _is_dropped_file(name: str) -> bool:
     base = name.rsplit("/", 1)[-1]
     if base in _DROP_FILE_NAMES:
         return True
-    return base.startswith("plate_") and base.endswith(".json")
+    # plate_N.json is the slice summary; plate_N.gcode (and its .md5) is the
+    # source printer's actual toolpath, which a .gcode.3mf carries alongside
+    # the project. Shipping that inside a file that now claims to be for a
+    # different machine is the one thing conversion must never do.
+    return base.startswith("plate_") and (base.endswith(".json") or ".gcode" in base)
 
 
 class UnsupportedSourceError(ValueError):
@@ -127,12 +139,35 @@ def detect_vendor(project: ProjectSettings) -> str:
     model = project.printer_model or ""
     slug = _MODEL_BY_PRINTER_MODEL.get(model)
     if slug is None:
+        named = f"this project is set up for {model!r}, which" if model else "this project doesn't say which printer it is for, so it"
         raise UnsupportedSourceError(
-            f"unsupported source printer_model={model!r} -- this tool only knows about: "
-            f"{', '.join(sorted(MODEL_REGISTRY.values()))} (see profiles/SOURCES.md and "
-            "convert/color_mapping.py for what's verified vs. best-effort per model)"
+            f"{named} can't be converted. Supported printers: "
+            f"{', '.join(sorted(MODEL_REGISTRY.values()))}."
         )
     return slug
+
+
+def _read_project(archive: ThreeMFArchive) -> ProjectSettings:
+    """The project's settings, or a ValueError a person can act on.
+
+    Both callers show the message to whoever uploaded the file, so it says
+    what is wrong with the file rather than quoting the JSON parser at them.
+    """
+    text = archive.get_text("Metadata/project_settings.config")
+    if text is None:
+        raise ValueError(
+            "this isn't a project saved from a slicer -- it holds no print settings. "
+            "Open it in the slicer and use File > Save Project As, then convert that file."
+        )
+    try:
+        project = ProjectSettings.parse(text)
+    except ValueError:
+        project = None
+    if project is None or not isinstance(project.data, dict):
+        raise ValueError("the print settings inside this project are damaged and can't be read.")
+    if not archive.has("3D/3dmodel.model"):
+        raise ValueError("this file holds print settings but no models, so there is nothing to convert.")
+    return project
 
 
 @dataclass
@@ -181,10 +216,7 @@ def inspect_source(source_path: PathOrStream) -> SourceInfo:
     # Closed on the way out: inspection reads one small part, and leaving the
     # container open would hold a file handle for a request that is done with it.
     with ThreeMFArchive.open(source_path) as archive:
-        project_text = archive.get_text("Metadata/project_settings.config")
-        if project_text is None:
-            raise ValueError("no Metadata/project_settings.config -- not a slicer-saved 3mf project")
-        project = ProjectSettings.parse(project_text)
+        project = _read_project(archive)
     vendor = detect_vendor(project)
     return SourceInfo(
         vendor=vendor,
@@ -199,10 +231,7 @@ def convert(source_path: PathOrStream, target: str) -> tuple[ThreeMFArchive, Con
         raise ValueError(f"unknown target {target!r}, expected one of {sorted(MODEL_REGISTRY)}")
 
     archive = ThreeMFArchive.open(source_path)
-    project_text = archive.get_text("Metadata/project_settings.config")
-    if project_text is None:
-        raise ValueError(f"{source_path} has no Metadata/project_settings.config -- not a slicer-saved 3mf project")
-    project = ProjectSettings.parse(project_text)
+    project = _read_project(archive)
 
     source_vendor = detect_vendor(project)
     if source_vendor == target:

@@ -24,6 +24,7 @@ import base64
 import gzip
 import json
 import os
+import secrets
 import subprocess
 import sys
 import webbrowser
@@ -35,7 +36,8 @@ from typing import BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from flask import Flask, jsonify, render_template, request, send_file  # noqa: E402
+from flask import Flask, g, jsonify, render_template, request, send_file  # noqa: E402
+from werkzeug.exceptions import HTTPException, InternalServerError  # noqa: E402
 
 from convert.pipeline import (  # noqa: E402
     MODEL_REGISTRY,
@@ -105,7 +107,11 @@ BUILD_ID = _build_id()
 # one conversion's worth no matter how many people click at once, while the
 # server's other threads still answer page loads and health checks.
 _CONVERSION_SLOT = Semaphore(1)
-_CONVERSION_WAIT_SECONDS = 120
+# Long enough to sit out one large conversion ahead in the queue (a 336 MB
+# project takes one to three minutes), short of the 600 s the WSGI server
+# allows a request. At 120 a second upload gave up while the first was still
+# legitimately running.
+_CONVERSION_WAIT_SECONDS = 480
 
 # A tip jar, shown only when a link is configured -- no placeholder account is
 # invented, and a self-hoster who sets nothing simply gets no button.
@@ -179,7 +185,15 @@ def _result_header(result: ConversionResult) -> str:
     envelope["changes"] = result.report.to_json(
         max_items=25, budget_bytes=max(0, _REPORT_HEADER_BUDGET - fixed)
     )
-    return json.dumps(envelope, ensure_ascii=True)
+    header = json.dumps(envelope, ensure_ascii=True)
+    if len(header) > _REPORT_HEADER_BUDGET:
+        # Item lists are already gone and it still doesn't fit: a project with
+        # many long warnings leaves no room. The explanatory prose goes next --
+        # it is the same for every file and the full report still carries it.
+        for change in envelope["changes"]:
+            change.pop("detail", None)
+        header = json.dumps(envelope, ensure_ascii=True)
+    return header
 
 
 def _full_report_header(result: ConversionResult) -> str | None:
@@ -243,6 +257,67 @@ def _too_large(_error):
         error=f"File is larger than the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB upload limit. "
         "Run the tool locally for a project this size."
     ), 413
+
+
+@app.errorhandler(Exception)
+def _api_errors_are_json(error):
+    """Anything that goes wrong under /api/ answers in JSON.
+
+    The page reads every API reply as JSON. An HTML error page there -- the
+    framework's default for a 404, a 405 or an unhandled exception -- could not
+    be parsed, and the page reported it as "Could not reach the server".
+    """
+    is_api = request.path.startswith("/api/")
+    if isinstance(error, HTTPException):
+        if error.code is None or error.code < 400:
+            return error  # a redirect, not a failure
+        if is_api:
+            return jsonify(error=error.description), error.code
+        return _error_page(error)
+    app.logger.exception("unhandled error on %s", request.path)
+    if is_api:
+        return jsonify(
+            error="Something went wrong on our side while handling this file. "
+            "Please report it, with the file if you can."
+        ), 500
+    return _error_page(InternalServerError())
+
+
+def _error_page(error: HTTPException):
+    """A wrong address gets the site's own page, with a way back to the converter."""
+    return render_template(
+        "error.html", code=error.code, name=error.name, message=error.description, **_page_context("error")
+    ), error.code
+
+
+@app.context_processor
+def _csp_nonce():
+    # One nonce per rendered page: the page's own inline script carries it, and
+    # the policy below lets nothing else run.
+    g.csp_nonce = secrets.token_urlsafe(16)
+    return {"csp_nonce": g.csp_nonce}
+
+
+@app.after_request
+def _security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    nonce = g.get("csp_nonce")
+    if nonce:
+        # Styles stay inline-permitted: the pages and the report the script
+        # builds both use style attributes. Scripts do not get that latitude.
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            f"default-src 'self'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; "
+            "img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        )
+    return response
+
+
+@app.get("/robots.txt")
+def robots():
+    return "User-agent: *\nAllow: /\n", 200, {"Content-Type": "text/plain; charset=utf-8"}
 
 
 @app.get("/healthz")

@@ -7,6 +7,8 @@ from core.model_settings import ModelSettings
 from convert.project_identity import declare_bambu_project, sanitize_bambu_plate_names
 from convert.pipeline import convert
 
+from .conftest import find_sample
+
 
 def test_plate_names_change_only_invalid_characters():
     settings = ModelSettings.parse('<config><plate><metadata key="plater_name" value="Lid / Plexiglas"/><metadata key="locked" value="1"/></plate><plate><metadata key="plater_name" value="Joints (TPU)"/></plate></config>')
@@ -32,7 +34,7 @@ def test_identity_preserves_geometry_and_source_and_is_idempotent():
 
 @pytest.mark.parametrize('target', ['h2d', 'h2c'])
 def test_real_enclosure_keeps_all_plate_memberships(target):
-    path = Path.home() / 'Downloads/FilamentEnclosure_PLA_V1.2_for_SNORCA_V2.4.0.3mf'
+    path = find_sample('FilamentEnclosure_PLA_V1.2_for_SNORCA_V2.4.0.3mf')
     if not path.exists():
         pytest.skip('enclosure sample unavailable')
     with ThreeMFArchive.open(path) as source:

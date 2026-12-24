@@ -7,12 +7,12 @@ from io import BytesIO
 import pytest
 
 import cli
-from convert.pipeline import MODEL_REGISTRY, UnsupportedSourceError, convert, inspect_source
+from convert.pipeline import MODEL_REGISTRY, UnsupportedSourceError, _is_dropped_file, convert, inspect_source
 from core.archive import ThreeMFArchive
 from core.field_policy import FieldPolicy
 from core.model_settings import ModelSettings
 
-from .conftest import DOWNLOADS, sample_path
+from .conftest import find_sample, sample_path
 
 # Machine-shaped routing settings. Conversion leaves every one of these out so
 # the target slicer derives them from its own presets -- writing them is what
@@ -155,7 +155,7 @@ def test_h2d_output_field_shapes_match_a_real_working_h2d_file():
     """Same regression class as above, checked against H2D specifically --
     the shared _VORTEK_VERIFIED_MACHINE_FIELDS constants must actually match
     H2D's own real shapes, not just H2C's."""
-    path = DOWNLOADS / "תלת מימד" / "ArticulatedCuteHedgehog_Multicolor4ColorBambuStudioH2D.3mf"
+    path = find_sample("ArticulatedCuteHedgehog_Multicolor4ColorBambuStudioH2D.3mf")
     if not path.exists():
         pytest.skip("H2D sample not present")
     reference = _project_settings(ThreeMFArchive.open(path))
@@ -449,3 +449,44 @@ def test_a_document_that_declares_its_prefixes_is_left_alone():
 
     xml = '<config xmlns:x="urn:already"><x:thing/></config>'
     assert declare_unbound_prefixes(xml) == xml
+
+
+def test_the_source_printers_gcode_is_never_carried_over():
+    """A .gcode.3mf holds the project *and* the toolpath sliced for the source
+    printer. That toolpath used to ride along into the converted file."""
+    assert _is_dropped_file("Metadata/plate_1.gcode")
+    assert _is_dropped_file("Metadata/plate_12.gcode.md5")
+    assert _is_dropped_file("Metadata/plate_1.json")
+    assert not _is_dropped_file("Metadata/plate_1.png")
+    assert not _is_dropped_file("3D/3dmodel.model")
+
+
+def _zip(parts: dict[str, str]) -> BytesIO:
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, text in parts.items():
+            zf.writestr(name, text)
+    buf.seek(0)
+    return buf
+
+
+@pytest.mark.parametrize("settings", ["", "{not json", "[]", '"text"'])
+def test_damaged_settings_are_reported_in_plain_words(settings):
+    """`[]` is valid JSON and not a config; it used to reach `.get` on a list
+    and surface as an internal server error."""
+    source = {"3D/3dmodel.model": "<model/>", "Metadata/project_settings.config": settings}
+    with pytest.raises(ValueError, match="damaged"):
+        inspect_source(_zip(source))
+    with pytest.raises(ValueError, match="damaged"):
+        convert(_zip(source), "u1")
+
+
+def test_a_3mf_without_settings_is_explained_without_leaking_internals():
+    with pytest.raises(ValueError, match="Save Project As") as caught:
+        convert(_zip({"3D/3dmodel.model": "<model/>"}), "u1")
+    assert "object at" not in str(caught.value)
+
+
+def test_settings_without_any_model_are_rejected():
+    with pytest.raises(ValueError, match="no models"):
+        convert(_zip({"Metadata/project_settings.config": json.dumps({"printer_model": "Bambu Lab H2C"})}), "u1")

@@ -130,3 +130,73 @@ def test_og_image_is_served(client):
     response = client.get("/static/og.png")
     assert response.status_code == 200
     assert response.data.startswith(b"\x89PNG")
+
+
+def _upload(client, path, settings, **form):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("3D/3dmodel.model", "<model/>")
+        zf.writestr("Metadata/project_settings.config", settings)
+    buf.seek(0)
+    return client.post(path, data={"file": (buf, "project.3mf"), **form}, content_type="multipart/form-data")
+
+
+@pytest.mark.parametrize("path", ["/api/inspect", "/api/convert"])
+def test_a_damaged_project_is_a_readable_400_not_a_500(client, path):
+    response = _upload(client, path, "[]", to="u1")
+    assert response.status_code == 400
+    assert "damaged" in response.get_json()["error"]
+
+
+def test_every_api_error_is_json(client):
+    """The page parses every API reply as JSON; an HTML error page there was
+    shown to the user as "Could not reach the server"."""
+    for response in (client.get("/api/convert"), client.post("/api/nothing-here")):
+        assert response.status_code in (404, 405)
+        assert "error" in response.get_json()
+
+
+def test_an_unexpected_failure_is_json_too(client, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("web.app.inspect_source", boom)
+    response = _upload(client, "/api/inspect", "{}")
+    assert response.status_code == 500
+    assert "boom" not in response.get_json()["error"]
+
+
+def test_a_missing_page_is_the_sites_own_page(client):
+    response = client.get("/nope")
+    assert response.status_code == 404 and response.mimetype == "text/html"
+    body = response.get_data(as_text=True)
+    assert "Crossprint" in body and 'href="/"' in body
+
+
+def test_the_inline_script_is_the_only_script_allowed_to_run(client):
+    import re
+
+    response = client.get("/")
+    nonce = re.search(r"script-src 'nonce-([^']+)'", response.headers["Content-Security-Policy"]).group(1)
+    assert f'<script nonce="{nonce}">' in response.get_data(as_text=True)
+    assert "Content-Security-Policy" in client.get("/help").headers
+
+
+def test_many_long_warnings_do_not_push_the_header_over_budget():
+    """Warnings are never cut, so with enough of them the change list has to
+    give up its explanatory prose as well as its items."""
+    result = ConversionResult(source_vendor="h2c", target_vendor="u1", filament_count=6)
+    for i in range(8):
+        result.note("settings", f"Change number {i}", detail="An explanation of this change. " * 6,
+                    items=[f"setting_{n}" for n in range(30)], warning="a warning the user has to read " * 12)
+    header = _result_header(result)
+    assert len(header) <= _REPORT_HEADER_BUDGET
+    assert json.loads(header)["warnings"] == result.warnings
+
+
+def test_robots_and_security_headers(client):
+    assert client.get("/robots.txt").mimetype == "text/plain"
+    assert client.get("/").headers["X-Content-Type-Options"] == "nosniff"

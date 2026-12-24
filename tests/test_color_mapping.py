@@ -17,7 +17,7 @@ from core.archive import ThreeMFArchive
 from core.model_settings import ModelSettings
 from core.preset_resolver import PresetLibrary, flatten
 
-from .conftest import sample_path
+from .conftest import find_sample, sample_path
 
 PROFILES = Path(__file__).parent.parent / "profiles"
 BBL = PresetLibrary(PROFILES / "bambu_h2c")
@@ -56,7 +56,7 @@ def test_map_colors_to_h2d_matches_a_second_independent_real_sample():
     """Cross-check against a *different* real Vortek printer (H2D) with a
     different real filament count (4) -- confirms the shared kinematics
     constants aren't an H2C-only coincidence."""
-    path = Path.home() / "Downloads" / "תלת מימד" / "ArticulatedCuteHedgehog_Multicolor4ColorBambuStudioH2D.3mf"
+    path = find_sample("ArticulatedCuteHedgehog_Multicolor4ColorBambuStudioH2D.3mf")
     if not path.exists():
         pytest.skip("H2D sample not present on this machine")
     config = json.loads(ThreeMFArchive.open(path).get_text("Metadata/project_settings.config"))

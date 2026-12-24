@@ -39,10 +39,11 @@
 {% endblock %}
 
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
 // Category labels come from the server so the two renderings of a report --
 // this page and the CLI -- can never disagree about what a category is called.
 const CATEGORY_LABELS = {{ categories | tojson }};
+const UPLOAD_LIMIT_MB = {{ upload_limit_mb }};
 
 const dropzone = document.getElementById('dropzone');
 const fileInput = document.getElementById('fileInput');
@@ -52,20 +53,26 @@ let selectedFile = null;
 // client-side is what lets the change report be shown *before* the file is
 // saved without either converting twice or parking a result on the server.
 let converted = null;
+// True while a conversion is in flight. A second file dropped then used to
+// start its own inspection, and the first conversion's result landed on top
+// of it wearing the second file's name.
+let busy = false;
 
-dropzone.addEventListener('click', () => fileInput.click());
+function setBusy(on) { busy = on; dropzone.classList.toggle('busy', on); }
+
+dropzone.addEventListener('click', () => { if (!busy) fileInput.click(); });
 dropzone.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!busy) fileInput.click(); }
 });
 dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('drag'); });
 dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
 dropzone.addEventListener('drop', (e) => {
   e.preventDefault();
   dropzone.classList.remove('drag');
-  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+  if (!busy && e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
 });
 fileInput.addEventListener('change', () => {
-  if (fileInput.files.length) handleFile(fileInput.files[0]);
+  if (!busy && fileInput.files.length) handleFile(fileInput.files[0]);
   fileInput.value = '';
 });
 
@@ -80,6 +87,7 @@ function showError(message) {
 }
 
 function reset() {
+  if (busy) return;
   selectedFile = null;
   converted = null;
   statusArea.innerHTML = '';
@@ -88,6 +96,12 @@ function reset() {
 async function handleFile(file) {
   selectedFile = file;
   converted = null;
+  // Checked here so a wrong or oversized file is refused before it is uploaded.
+  if (!/\.3mf$/i.test(file.name)) { showError("That doesn't look like a .3mf file."); return; }
+  if (file.size > UPLOAD_LIMIT_MB * 1024 * 1024) {
+    showError(`File is larger than the ${UPLOAD_LIMIT_MB} MB upload limit.`);
+    return;
+  }
   statusArea.innerHTML =
     `<div class="card"><span class="filename">${esc(file.name)}</span>
      <div class="meta">Reading project<span class="spinner"></span></div></div>`;
@@ -98,11 +112,11 @@ async function handleFile(file) {
   let res, data;
   try {
     res = await fetch('/api/inspect', { method: 'POST', body: fd });
-    data = await res.json();
   } catch (err) {
     showError('Could not reach the server: ' + err.message);
     return;
   }
+  data = await res.json().catch(() => ({}));
   if (!res.ok) { showError(data.error || `Something went wrong (${res.status})`); return; }
   showReady(file, data);
 }
@@ -139,11 +153,26 @@ function showReady(file, info) {
 }
 
 async function doConvert(target) {
+  // Pinned for the whole conversion: the result is named after the project
+  // that was sent, whatever happens on screen meanwhile.
+  const file = selectedFile;
   const btn = document.getElementById('convertBtn');
   if (btn) { btn.disabled = true; btn.innerHTML = 'Converting<span class="spinner"></span>'; }
+  setBusy(true);
+  const slow = setTimeout(() => {
+    if (btn) btn.innerHTML = 'Still converting — a large project, or a queue, can take a few minutes<span class="spinner"></span>';
+  }, 20000);
+  try {
+    await convertFile(file, target);
+  } finally {
+    clearTimeout(slow);
+    setBusy(false);
+  }
+}
 
+async function convertFile(file, target) {
   const fd = new FormData();
-  fd.append('file', selectedFile);
+  fd.append('file', file);
   fd.append('to', target);
 
   let res;
@@ -168,7 +197,7 @@ async function doConvert(target) {
 
   converted = {
     blob: await res.blob(),
-    name: `${selectedFile.name.replace(/\.3mf$/i, '')}.${target}.3mf`,
+    name: `${file.name.replace(/\.3mf$/i, '')}.${target}.3mf`,
   };
   showDone(converted.name, result);
 }

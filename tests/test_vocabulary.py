@@ -23,7 +23,7 @@ from convert.pipeline import convert
 from core.archive import ThreeMFArchive
 from core.vocabulary import filter_to_vocabulary, load_enums, load_vocabulary, repair_enum_values
 
-from .conftest import DOWNLOADS, sample_path
+from .conftest import find_sample, sample_path
 
 PROFILES = Path(__file__).parent.parent / "profiles"
 BAMBU = PROFILES / "bambu_h2c"
@@ -32,10 +32,10 @@ SNAPMAKER = PROFILES / "snapmaker_u1"
 # Real Bambu-Studio-written projects, spanning three printers and two major
 # slicer versions. Every key in them is by definition valid Bambu vocabulary.
 _REAL_BAMBU_FILES = {
-    "h2c_antiwarp": DOWNLOADS / "תלת מימד" / "H2C_Anti-Warp-UltimateDiffuser-H2.3mf",
-    "voronoi_nonu1": DOWNLOADS / "Voronoi+Toucan+AMS+170%" / "Voronoi+Toucan+AMS+170%.3mf",
-    "h2d_hedgehog": DOWNLOADS / "תלת מימד" / "ArticulatedCuteHedgehog_Multicolor4ColorBambuStudioH2D.3mf",
-    "a1mini_benchy": DOWNLOADS / "תלת מימד" / "benchy ams test.3mf",
+    "h2c_antiwarp": find_sample("H2C_Anti-Warp-UltimateDiffuser-H2.3mf"),
+    "voronoi_nonu1": find_sample("Voronoi+Toucan+AMS+170%.3mf"),
+    "h2d_hedgehog": find_sample("ArticulatedCuteHedgehog_Multicolor4ColorBambuStudioH2D.3mf"),
+    "a1mini_benchy": find_sample("benchy ams test.3mf"),
 }
 
 

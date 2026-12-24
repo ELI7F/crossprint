@@ -20,10 +20,10 @@ from convert.pipeline import convert
 from core.archive import ThreeMFArchive
 from core.preset_resolver import PresetLibrary, flatten
 
-from .conftest import DOWNLOADS, sample_path
+from .conftest import find_sample, sample_path
 
 PROFILES = Path(__file__).parent.parent / "profiles"
-WHALE = DOWNLOADS / "Flexi Humpback Whale by 3D_Flexseeds.3mf"
+WHALE = find_sample("Flexi Humpback Whale by 3D_Flexseeds.3mf")
 
 
 def _machine(vendor: str, preset: str) -> dict:

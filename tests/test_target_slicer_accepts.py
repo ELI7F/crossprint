@@ -41,17 +41,17 @@ from convert.pipeline import MODEL_REGISTRY, convert
 from core.archive import ThreeMFArchive
 from core.vocabulary import load_enums, load_option_types, load_vocabulary, value_fits_type
 
-from .conftest import DOWNLOADS, sample_path
+from .conftest import find_sample, sample_path
 
 PROFILES = Path(__file__).parent.parent / "profiles"
 BAMBU = PROFILES / "bambu_h2c"
 SNAPMAKER = PROFILES / "snapmaker_u1"
 
 _REAL_SLICER_FILES = {
-    "h2c_antiwarp": (DOWNLOADS / "תלת מימד" / "H2C_Anti-Warp-UltimateDiffuser-H2.3mf", BAMBU),
-    "voronoi_nonu1": (DOWNLOADS / "Voronoi+Toucan+AMS+170%" / "Voronoi+Toucan+AMS+170%.3mf", BAMBU),
-    "h2d_hedgehog": (DOWNLOADS / "תלת מימד" / "ArticulatedCuteHedgehog_Multicolor4ColorBambuStudioH2D.3mf", BAMBU),
-    "a1mini_benchy": (DOWNLOADS / "תלת מימד" / "benchy ams test.3mf", BAMBU),
+    "h2c_antiwarp": (find_sample("H2C_Anti-Warp-UltimateDiffuser-H2.3mf"), BAMBU),
+    "voronoi_nonu1": (find_sample("Voronoi+Toucan+AMS+170%.3mf"), BAMBU),
+    "h2d_hedgehog": (find_sample("ArticulatedCuteHedgehog_Multicolor4ColorBambuStudioH2D.3mf"), BAMBU),
+    "a1mini_benchy": (find_sample("benchy ams test.3mf"), BAMBU),
 }
 
 
