@@ -84,9 +84,11 @@ neither costs a second conversion or parks a result on the server.
 .venv/Scripts/python -m pytest
 ```
 
-237 tests, most run against real `.3mf` files rather than synthetic fixtures —
-`tests/conftest.py` points at the user's own Downloads folder and skips
-gracefully if a given sample isn't present.
+About half the tests run against real `.3mf` files, which are not in the repo.
+`tests/conftest.py` looks for them under your Downloads folder (or
+`CROSSPRINT_SAMPLES`) and skips a test if its sample isn't present, so a green
+run without them has not exercised real projects. The streaming tests also need
+`psutil`.
 
 ## Architecture
 
